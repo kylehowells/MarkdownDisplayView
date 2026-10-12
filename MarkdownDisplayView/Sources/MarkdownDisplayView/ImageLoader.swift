@@ -30,34 +30,25 @@ public struct ImageLoader {
         return Self.imageSizes.object(forKey: url.absoluteString as NSString)?.cgSizeValue
     }
     
-    /// Load image from url.
-    /// - Parameter url: image url
-    /// - Returns: An
-    /// - How to user? See above the ImageLoader.
+    /// Loads an image from the URL, including synchronous memory-cache hits.
+    /// - Parameter url: Image URL.
+    /// - Returns: A lazy, single-result publisher that delivers on main, then finishes.
+    /// Cancellation cancels any active download. Failure delivers `nil`.
     public func loadImage(from url: URL) -> AnyPublisher<UIImage?, Never> {
         Deferred {
-            let subject = PassthroughSubject<UIImage?, Never>()
             var downloadTask: DownloadTask?
-            var hasStarted = false
-
-            return subject
-                .handleEvents(
-                    receiveCancel: {
-                        downloadTask?.cancel()
-                    },
-                    receiveRequest: { _ in
-                        guard !hasStarted else { return }
-                        hasStarted = true
-                        downloadTask = KingfisherManager.shared.retrieveImage(with: url) { result in
-                            let image = try? result.get().image
-                            if let image, image.size.width > 0, image.size.height > 0 {
-                                Self.imageSizes.setObject(NSValue(cgSize: image.size), forKey: url.absoluteString as NSString)
-                            }
-                            subject.send(image ?? UIImage())
-                            subject.send(completion: .finished)
-                        }
+            // A cache hit can complete inside retrieveImage, before downstream demand
+            // reaches a PassthroughSubject. Future retains that value until subscribed.
+            return Future<UIImage?, Never> { promise in
+                downloadTask = KingfisherManager.shared.retrieveImage(with: url) { result in
+                    let image = try? result.get().image
+                    if let image, image.size.width > 0, image.size.height > 0 {
+                        Self.imageSizes.setObject(NSValue(cgSize: image.size), forKey: url.absoluteString as NSString)
                     }
-                )
+                    promise(.success(image))
+                }
+            }
+                .handleEvents(receiveCancel: { downloadTask?.cancel() })
                 .eraseToAnyPublisher()
         }
         .receive(on: DispatchQueue.main)
