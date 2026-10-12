@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 本项目的所有重要更改都将记录在此文件中。
 
+## Unreleased - 2026-10-12
+
+- Reusable Markdown image views reserve previously loaded dimensions before
+  asynchronous pixel delivery, avoiding placeholder/final-height oscillation.
+  Custom `MarkdownImageLoading` implementations can provide
+  `cachedMarkdownImageSize(from:)`; its default implementation returns `nil`.
+  The lookup must be cheap, synchronous, and safe on main. Retaining dimensions
+  separately from decoded images keeps geometry stable after pixel-cache eviction.
+- The HTTP image publisher now reliably delivers synchronous Kingfisher
+  memory-cache results, without dropping pixels before subscriber demand arrives.
+- A reset renderer reports its first positive height even when unchanged, so
+  hosts can replace loading/fallback content without needing a geometry change.
+  Hosts should deduplicate equal heights before invalidating their collection layout.
+- Added regression coverage for cached dimensions, current-width and loader
+  isolation, genuine image resizing, cached pixel delivery, and render readiness.
+
 ## [1.8.1] - 2026-07-15
 
 ### Fixed / 修复
