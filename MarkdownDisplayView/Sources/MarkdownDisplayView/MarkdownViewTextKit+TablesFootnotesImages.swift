@@ -615,6 +615,7 @@ extension MarkdownViewTextKit {
             return
         }
 
+        let firstContentAfterReset = newHeight > 0 && suppressesZeroHeightNotification
         if newHeight > 0 {
             suppressesZeroHeightNotification = false
         }
@@ -633,7 +634,11 @@ extension MarkdownViewTextKit {
 
         // 只有高度变化超过阈值才通知，避免浮点数误差导致的死循环
         // 如果 force 为 true，忽略防抖检查
-        let shouldNotifyParent = force || abs(newHeight - lastReportedHeight) > 9.0
+        // Reuse can render another message at exactly the old height. The host still
+        // needs one readiness notification to replace its fallback with rendered content.
+        // Keep the old height across reset (no transient zero); hosts can deduplicate
+        // identical geometry independently of this new render lifecycle notification.
+        let shouldNotifyParent = force || firstContentAfterReset || abs(newHeight - lastReportedHeight) > 9.0
         if shouldNotifyParent {
             mdLog("📏 [Height] ✅ Notifying parent: \(String(format: "%.1f", lastReportedHeight)) -> \(String(format: "%.1f", newHeight))")
             lastReportedHeight = newHeight
