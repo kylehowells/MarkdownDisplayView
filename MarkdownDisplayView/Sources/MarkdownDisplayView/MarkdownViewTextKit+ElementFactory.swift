@@ -557,11 +557,15 @@ extension MarkdownViewTextKit {
         imageView.accessibilityIdentifier = source
         
         // 高度约束 - 提高优先级到 required
-        let heightConstraint = imageView.heightAnchor.constraint(equalToConstant: configuration.imagePlaceholderHeight)
+        // Reuse must not publish the small placeholder height over a settled image height.
+        // Image delivery (including a memory-cache hit) is asynchronous; reserve the known
+        // geometry before this view is inserted into the content stack.
+        let knownSize = cachedImageSize(for: source).flatMap { self.renderedImageSize($0, maxWidth: width) }
+        let heightConstraint = imageView.heightAnchor.constraint(equalToConstant: knownSize?.height ?? configuration.imagePlaceholderHeight)
         heightConstraint.priority = .required  // 🔧 修复：从 .defaultHigh 改为 .required
 
         // 宽度约束（用于图片加载后更新）
-        let widthConstraint = imageView.widthAnchor.constraint(lessThanOrEqualToConstant: width)
+        let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: knownSize?.width ?? width)
         widthConstraint.priority = .required
 
         // 🔧 图片居左对齐
@@ -592,7 +596,7 @@ extension MarkdownViewTextKit {
         
         // 用占位图加载
         let placeholderImage = createPlaceholderImage(
-            size: CGSize(width: width, height: configuration.imagePlaceholderHeight),
+            size: knownSize ?? CGSize(width: width, height: configuration.imagePlaceholderHeight),
             text: altText
         )
         
@@ -641,6 +645,21 @@ extension MarkdownViewTextKit {
         widthConstraint: NSLayoutConstraint,
         heightConstraint: NSLayoutConstraint
     ) -> CGSize? {
+        guard let targetSize = renderedImageSize(imageSize, maxWidth: maxWidth) else { return nil }
+        let sizeChanged = abs(widthConstraint.constant - targetSize.width) > 0.5
+            || abs(heightConstraint.constant - targetSize.height) > 0.5
+        guard sizeChanged else { return targetSize }
+
+        UIView.performWithoutAnimation {
+            widthConstraint.constant = targetSize.width
+            heightConstraint.constant = targetSize.height
+        }
+
+        scheduleHeightChangeNotification(force: true)
+        return targetSize
+    }
+
+    func renderedImageSize(_ imageSize: CGSize, maxWidth: CGFloat) -> CGSize? {
         guard imageSize.width.isFinite,
               imageSize.height.isFinite,
               imageSize.width > 0,
@@ -660,20 +679,7 @@ extension MarkdownViewTextKit {
               targetWidth > 0,
               targetHeight > 0 else { return nil }
 
-        let targetSize = CGSize(width: targetWidth, height: targetHeight)
-        let sizeChanged = abs(widthConstraint.constant - targetWidth) > 0.5
-            || abs(heightConstraint.constant - targetHeight) > 0.5
-        guard sizeChanged else { return targetSize }
-
-        UIView.performWithoutAnimation {
-            widthConstraint.constant = targetWidth
-            heightConstraint.constant = targetHeight
-        }
-
-        // 多张图片可能在同一帧完成。复用现有调度器只做一次压缩测高，避免每张图片
-        // 都触发整棵 Markdown 视图布局，同时清掉占位图阶段缓存的根高度。
-        scheduleHeightChangeNotification(force: true)
-        return targetSize
+        return CGSize(width: targetWidth, height: targetHeight)
     }
     
     func createPlaceholderImage(size: CGSize, text: String) -> UIImage {

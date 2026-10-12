@@ -24,6 +24,11 @@ import Kingfisher
 /// An Image loader
 public struct ImageLoader {
     public static let shared = ImageLoader()
+    private static let imageSizes = NSCache<NSString, NSValue>()
+
+    func cachedImageSize(from url: URL) -> CGSize? {
+        return Self.imageSizes.object(forKey: url.absoluteString as NSString)?.cgSizeValue
+    }
     
     /// Load image from url.
     /// - Parameter url: image url
@@ -45,6 +50,9 @@ public struct ImageLoader {
                         hasStarted = true
                         downloadTask = KingfisherManager.shared.retrieveImage(with: url) { result in
                             let image = try? result.get().image
+                            if let image, image.size.width > 0, image.size.height > 0 {
+                                Self.imageSizes.setObject(NSValue(cgSize: image.size), forKey: url.absoluteString as NSString)
+                            }
                             subject.send(image ?? UIImage())
                             subject.send(completion: .finished)
                         }
