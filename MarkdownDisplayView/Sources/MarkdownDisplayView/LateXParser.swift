@@ -89,6 +89,7 @@ struct LatexSymbols {
 
     // 颜色
     static let colorMap: [String: UIColor] = [
+        "systemRed": .systemRed, "systemBlue": .systemBlue,
         "red": .systemRed, "blue": .systemBlue, "green": .systemGreen, "black": .black,
         "white": .white, "gray": .systemGray5, "cyan": .systemCyan, "magenta": .magenta,
         "yellow": .systemYellow, "orange": .systemOrange, "purple": .systemPurple, "brown": .systemBrown
@@ -472,7 +473,7 @@ class LatexParser {
                   let colorName = parseStringContent()
 
                   // 🔥 必须解析整个 group，而不是单个 item
-                  guard tokens[index].type == .lBrace else {
+                  guard index < tokens.count, tokens[index].type == .lBrace else {
                       return TextNode(text: "", font: font)
                   }
                   index += 1  // 跳过 {

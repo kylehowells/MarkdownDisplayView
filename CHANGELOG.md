@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased - 2026-12-23
 
+- Indented code keeps its leading whitespace when streamed. Literal backticks
+  in indented code and inline triple backticks no longer delay later paragraphs.
+- LaTeX color commands accept `systemRed` and `systemBlue` as adaptive colors.
+  A partial color command can safely end before its content group.
 - Live Markdown with the typewriter effect disabled measures the fitted text
   height even when a reused cell stretches or compresses its stack.
 - Expanding and collapsing details updates the height on every tap and preserves

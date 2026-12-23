@@ -63,6 +63,12 @@ final class MarkdownStreamBuffer {
         line.prefix(while: { $0 == " " }).count
     }
 
+    // A tab in the first four columns advances to at least the fourth column.
+    // Backticks there are literal code, including runs split across chunks.
+    private func isIndentedCodeLine(_ line: Substring) -> Bool {
+        line.hasPrefix("    ") || line.prefix(4).drop(while: { $0 == " " }).first == "\t"
+    }
+
     /// 行首（去前导空格后）的连续反引号/波浪线 run，长度≥3
     private func leadingFenceRun(_ line: String) -> (char: Character, length: Int, trailing: Substring)? {
         let withoutIndent = line.dropFirst(leadingSpaceCount(line))
@@ -301,6 +307,7 @@ final class MarkdownStreamBuffer {
             }
             return false
         }
+        if isIndentedCodeLine(line[...]) { return true }
         if let opening = openingFence(line) {
             state.openingChar = opening.char
             state.openingLength = opening.length
@@ -364,7 +371,7 @@ final class MarkdownStreamBuffer {
             if remainingText.count > minModuleLength * 3 && remainingText.hasSuffix("\n\n")
                 || (isPlainText(remainingText) && remainingText.count > minModuleLength && remainingText.hasSuffix("\n")) {
                 // 有大量文本且以双换行结束，可以提交
-                let completeText = remainingText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let completeText = moduleText(remainingText)
                 if !completeText.isEmpty {
                     advanceSafePosition(to: totalCount)
                     mdLog("[StreamBuffer] ✅ No heading found, but submitting text block: \(completeText.prefix(50))...")
@@ -422,7 +429,7 @@ final class MarkdownStreamBuffer {
         // ⭐️ 检测末尾是否有不完整的代码块标记（如 ` 或 ``）
         // 这是数据流被随机分割导致的。suffix 从尾部反向取，代价与取的长度成正比。
         let trimmedEnd = accumulatedText.suffix(10)  // 检查末尾10个字符
-        if trimmedEnd.contains("`") {
+        if trimmedEnd.contains("`"), !isIndentedCodeLine(currentLine[...]) {
             // 检查是否是完整的 ``` 开头或结尾
             let backtickSuffix = String(accumulatedText.suffix(5))
             // 如果末尾有1-2个反引号但不是3个，可能是被截断了
@@ -466,7 +473,7 @@ final class MarkdownStreamBuffer {
                 debugName: PendingStructureType.latexBlock.rawValue,
                 unsafeTailOffset: latexBlockOffset
             ))
-        } else if uncommittedText.hasSuffix("$") {
+        } else if uncommittedText.hasSuffix("$"), !isIndentedCodeLine(currentLine[...]) {
             // chunk 可能正好切在 $$ 中间；保留最后一个 $，下一片到达后再判断。
             candidates.append(PendingStructure(
                 type: .latexBlock,
@@ -483,7 +490,7 @@ final class MarkdownStreamBuffer {
         }
 
         // 4. 检测未完成的表格（末尾以 | 开头但无空行结束）
-        if let lastNonEmptyLine = lastNonEmptyLine() {
+        if let lastNonEmptyLine = lastNonEmptyLine(), !isIndentedCodeLine(lastNonEmptyLine[...]) {
             let trimmedLine = lastNonEmptyLine.trimmingCharacters(in: .whitespaces)
             if trimmedLine.hasPrefix("|") && trimmedLine.contains("|") && !accumulatedText.hasSuffix("\n\n") {
                 candidates.append(PendingStructure(type: .table, debugName: PendingStructureType.table.rawValue, unsafeTailOffset: nil))
@@ -567,6 +574,11 @@ final class MarkdownStreamBuffer {
             }
 
             guard let next = candidates.min(by: { $0.range.lowerBound < $1.range.lowerBound }) else { break }
+            let lineStart = text[..<next.range.lowerBound].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+            if detailsDepth == 0, isIndentedCodeLine(text[lineStart...]) {
+                searchStart = text[next.range.upperBound...].firstIndex(of: "\n") ?? text.endIndex
+                continue
+            }
             let offset = text.distance(from: text.startIndex, to: next.range.lowerBound)
 
             switch next.kind {
@@ -736,6 +748,12 @@ final class MarkdownStreamBuffer {
             // 最后一段没有换行符收尾，不计入那 1 个字符
             let nextPosition = currentPosition + line.count + (index < lines.count - 1 ? 1 : 0)
 
+            if isOutsideProtectedBlock && isIndentedCodeLine(line[...]) && !trimmedLine.isEmpty {
+                hasRenderableContentSinceParagraphStart = true
+                currentPosition = nextPosition
+                continue
+            }
+
             let isH1 = isOutsideProtectedBlock
                 && trimmedLine.hasPrefix("# ") && !trimmedLine.hasPrefix("## ")
             let isH2 = isOutsideProtectedBlock
@@ -858,15 +876,9 @@ final class MarkdownStreamBuffer {
             guard let next = candidates.min(by: { $0.range.lowerBound < $1.range.lowerBound }) else { return }
             switch next.kind {
             case 0, 5:  // 反引号/波浪线 run
-                if next.runLength >= 3,
-                   searchStart == line.startIndex,
-                   leadingSpaceCount(line) <= 3 {
-                    let char = next.kind == 0 ? Character("`") : Character("~")
-                    // 开围栏：反引号允许 info string；波浪线要求尾部仅空白
-                    if char == "`" || line[next.range.upperBound...].allSatisfy({ $0 == " " || $0 == "\t" }) {
-                        fence.openingChar = char
-                        fence.openingLength = next.runLength
-                    }
+                if searchStart == line.startIndex, let opening = openingFence(line) {
+                    fence.openingChar = opening.char
+                    fence.openingLength = opening.length
                 } else if next.kind == 0 {
                     fence.inlineCodeDelimiterLength = next.runLength
                 }
@@ -918,6 +930,15 @@ final class MarkdownStreamBuffer {
             return ""
         }
 
-        return String(tail[startIndex..<endIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return moduleText(String(tail[startIndex..<endIndex]))
+    }
+
+    private func moduleText(_ text: String) -> String {
+        // Stripping the first line's indentation would turn literal code into a fence.
+        let content = text.trimmingCharacters(in: .newlines)
+        if isIndentedCodeLine(content[...]), content.contains(where: { !$0.isWhitespace }) {
+            return content
+        }
+        return content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

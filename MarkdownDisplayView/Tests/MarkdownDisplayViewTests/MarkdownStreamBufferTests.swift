@@ -560,6 +560,33 @@ private let allSamples: [(name: String, text: String)] = [
     #expect(result.pendingType != .codeBlock)
 }
 
+@available(iOS 15.0, *)
+@Test func indentedBackticksStayLiteralAcrossChunksAndBeforeRealFences() {
+    for indent in ["    ", "\t", "  \t"] {
+        let buffer = MarkdownStreamBuffer(containerWidth: 320, minModuleLength: 10)
+        #expect(!buffer.append(indent + "`").hasPendingStructure)
+        #expect(!buffer.append("`").hasPendingStructure)
+        let literal = buffer.append("`swift\n" + indent + "literal\n\n")
+        #expect(!literal.hasPendingStructure)
+        #expect(literal.completeModules == [indent + "```swift\n" + indent + "literal"])
+
+        let opened = buffer.append("   ```swift\ncode\n")
+        #expect(opened.pendingType == .codeBlock)
+        let closed = buffer.append("   ```\n\n")
+        #expect(!closed.hasPendingStructure)
+        #expect(closed.completeModules.count == 1)
+    }
+}
+
+@available(iOS 15.0, *)
+@Test func midLineTripleBackticksDoNotPreventFollowingParagraphCommit() {
+    let buffer = MarkdownStreamBuffer(containerWidth: 320, minModuleLength: 10)
+    let result = buffer.append("Try ```literal``` here.\n\nNext")
+    #expect(!result.hasPendingStructure)
+    #expect(result.completeModules == ["Try ```literal``` here."])
+    #expect(result.pendingText == "Next")
+}
+
 // MARK: - Unicode Boundaries
 
 @available(iOS 15.0, *)

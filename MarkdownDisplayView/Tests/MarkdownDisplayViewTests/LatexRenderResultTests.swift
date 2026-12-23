@@ -30,6 +30,24 @@ private final class FormulaColorCaptureNode: FormulaRenderNode {
 }
 
 @MainActor
+@Test func latexColorCommandsPreserveAdaptiveColors() throws {
+    let font = UIFont.systemFont(ofSize: 16)
+    for (name, color) in [("red", UIColor.systemRed), ("systemRed", .systemRed),
+                          ("blue", .systemBlue), ("systemBlue", .systemBlue)] {
+        let parser = LatexParser(latex: "\\color{\(name)}{x}", font: font)
+        let node = try #require(parser.parse() as? ColorNode)
+        #expect(node.color.isEqual(color))
+    }
+}
+
+@MainActor
+@Test func incompleteLatexColorCommandDoesNotReadPastTheLastToken() {
+    let font = UIFont.systemFont(ofSize: 16)
+    let parser = LatexParser(latex: #"\color{systemBlue}"#, font: font)
+    #expect(parser.parse() is TextNode)
+}
+
+@MainActor
 @Test func latexMathViewAppliesConfiguredTextColorToDrawingContext() {
     let targetColor = UIColor(red: 0.31, green: 0.66, blue: 0.98, alpha: 1)
     let rootNode = FormulaColorCaptureNode()
