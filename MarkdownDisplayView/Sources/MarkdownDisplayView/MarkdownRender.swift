@@ -19,6 +19,9 @@ public protocol MarkdownParserProtocol {
 
 /// Markdown 预渲染结果，可在后台提前生成后交给 `MarkdownViewTextKit` 直接显示。
 public struct MarkdownPreparedContent {
+    // A copy of a prepared document may be reapplied without recreating its views.
+    // Two different documents can have identical element counts and estimates.
+    let id = UUID()
     public let elements: [MarkdownRenderElement]
     public let imageAttachments: [(attachment: MarkdownImageAttachment, urlString: String)]
     public let tableOfContents: [MarkdownTOCItem]

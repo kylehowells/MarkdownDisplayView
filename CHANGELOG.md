@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 本项目的所有重要更改都将记录在此文件中。
 
+## Unreleased - 2026-12-23
+
+- Existing Markdown images reflow at the host width when a pane resizes or a
+  pending load finishes. Image replacements reserve their own dimensions,
+  ignore late pixels from earlier blocks, and report small fitted height changes.
+- Streaming image measurements include the image and its spacing. Prepared
+  documents with identical estimated sizes no longer hide each other's updates.
+
 ## Unreleased - 2026-10-12
 
 - Reusable Markdown image views reserve previously loaded dimensions before

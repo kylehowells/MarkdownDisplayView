@@ -76,7 +76,7 @@ extension MarkdownViewTextKit {
 
         // 重置 StreamBuffer，由它自动识别完整 Markdown 模块。
         streamBuffer.reset()
-        streamBuffer.updateContainerWidth(bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width - 32)
+        streamBuffer.updateContainerWidth(heightMeasurementWidth)
 
         // ⭐️ 修复：启动等待检测，而不是直接显示等待动画
         // 等待动画只在 TypewriterEngine 空闲且一段时间无数据到达时显示
@@ -310,7 +310,7 @@ extension MarkdownViewTextKit {
         if isShowingWaitingIndicator { hideWaitingIndicator() }
 
         let frameStart = CACurrentMediaTime()
-        let containerWidth = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width - 32
+        let containerWidth = heightMeasurementWidth
         var createdCount = 0
 
         repeat {
@@ -446,7 +446,7 @@ extension MarkdownViewTextKit {
 
             // 1. 先渲染脚注（此时 TypewriterEngine 已完成，内容已全部显示）
             if !pendingFootnotes.isEmpty {
-                let containerWidth = self.bounds.width > 0 ? self.bounds.width : UIScreen.main.bounds.width - 32
+                let containerWidth = self.heightMeasurementWidth
                 self.updateFootnotes(pendingFootnotes, width: containerWidth, newElementCount: self.oldElements.count)
                 mdLog("📝 [RealStream] Processed \(pendingFootnotes.count) footnotes at end")
             }

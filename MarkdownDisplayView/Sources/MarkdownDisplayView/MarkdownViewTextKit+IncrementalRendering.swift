@@ -15,7 +15,7 @@ extension MarkdownViewTextKit {
     func performRender() {
         let markdownText = markdown
         let config = configuration
-        let containerWidth = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width - 32
+        let containerWidth = heightMeasurementWidth
 
         // 🔍 性能监控：performRender 开始
         if renderStartTime > 0 {
@@ -93,7 +93,9 @@ extension MarkdownViewTextKit {
                     mdLog("🔍 [Perf] updateViews start: +\(String(format: "%.1f", elapsed))ms")
                 }
 
-                self.updateViews(newElements: newElements, footnotes: footnotes, containerWidth: containerWidth, parseDuration: parseDuration, perfStartTime: perfStartTime)
+                // The host may have resized while parsing. Image elements carry
+                // their source, so the first measurement can use the current width.
+                self.updateViews(newElements: newElements, footnotes: footnotes, containerWidth: self.heightMeasurementWidth, parseDuration: parseDuration, perfStartTime: perfStartTime)
             }
         }
     }

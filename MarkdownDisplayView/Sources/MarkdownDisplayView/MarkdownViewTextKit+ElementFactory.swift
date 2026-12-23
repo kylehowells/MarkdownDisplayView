@@ -9,6 +9,86 @@ import UIKit
 import Foundation
 import Combine
 
+/// The stack supplies the block's width. The image can be narrower when capped by
+/// its natural size or the configured maximum height. Keep the original dimensions
+/// so resizing an existing block never requires another download or a reparse.
+@available(iOS 15.0, *)
+private final class MarkdownImageBlock: UIView {
+    let imageView = ImageView(frame: .zero)
+    private weak var renderer: MarkdownViewTextKit?
+    private var request: AnyCancellable?
+    private var sourceSize: CGSize?
+    private var availableWidth: CGFloat
+    private lazy var imageWidth = imageView.widthAnchor.constraint(equalToConstant: 0)
+    private lazy var imageHeight = imageView.heightAnchor.constraint(equalToConstant: 0)
+
+    init(renderer: MarkdownViewTextKit, source: String, altText: String, width: CGFloat, topSpacing: CGFloat, bottomSpacing: CGFloat) {
+        self.renderer = renderer
+        availableWidth = width
+        super.init(frame: .zero)
+
+        translatesAutoresizingMaskIntoConstraints = false
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.isUserInteractionEnabled = true
+        imageView.accessibilityIdentifier = source
+        imageView.layer.applyMarkdownBlockAppearance(renderer.configuration.imageAppearance)
+        addSubview(imageView)
+
+        // Reserve known geometry even when pixel delivery is asynchronous.
+        let cachedSize = renderer.cachedImageSize(for: source)
+        let knownSize = cachedSize.flatMap { renderer.renderedImageSize($0, maxWidth: width) }
+        if knownSize != nil { sourceSize = cachedSize }
+        let initialSize = knownSize ?? CGSize(width: width, height: renderer.configuration.imagePlaceholderHeight)
+        imageWidth.constant = initialSize.width
+        imageHeight.constant = initialSize.height
+        imageView.image = renderer.createPlaceholderImage(size: initialSize, text: altText)
+
+        // A host cell may still have its previous height during a measurement.
+        // Let the stack fill the host without compressing the image itself.
+        let bottom = imageView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -bottomSpacing)
+        bottom.priority = UILayoutPriority(999)
+        let estimatedWidth = widthAnchor.constraint(equalToConstant: width)
+        estimatedWidth.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            imageView.topAnchor.constraint(equalTo: topAnchor, constant: topSpacing),
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageWidth, imageHeight, bottom, estimatedWidth,
+        ])
+
+        request = renderer.imagePublisher(for: source).sink { [weak self, weak renderer] image in
+            guard let self, let renderer, self.isDescendant(of: renderer),
+                  let image, self.resize(to: image.size) else { return }
+            self.sourceSize = image.size
+            self.imageView.image = image
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, abs(bounds.width - availableWidth) > 0.5 else { return }
+        availableWidth = bounds.width
+        if let sourceSize {
+            _ = resize(to: sourceSize)
+        } else {
+            imageWidth.constant = availableWidth
+        }
+    }
+
+    private func resize(to size: CGSize) -> Bool {
+        renderer?.applyLoadedImageSize(
+            size,
+            maxWidth: availableWidth,
+            widthConstraint: imageWidth,
+            heightConstraint: imageHeight
+        ) != nil
+    }
+}
+
 @available(iOS 15.0, *)
 extension MarkdownViewTextKit {
     func createView(for element: MarkdownRenderElement, containerWidth: CGFloat, suppressTopSpacing: Bool = false, suppressBottomSpacing: Bool = false, precalculatedHeight: CGFloat? = nil) -> UIView {
@@ -538,102 +618,17 @@ extension MarkdownViewTextKit {
     }
 
     func createImageView(source: String, altText: String, width: CGFloat, topSpacing: CGFloat, bottomSpacing: CGFloat) -> UIView {
-        mdLog("🖼️ [Image] Creating image view for: \(source) (alt: \(altText))")
-
-        let container = UIView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-
-        let imageView = ImageView(frame: .zero)
-        imageView.contentMode = .scaleAspectFit
-        imageView.clipsToBounds = true
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.isUserInteractionEnabled = true
-        imageView.layer.applyMarkdownBlockAppearance(configuration.imageAppearance)
-        container.addSubview(imageView)
-        
-        // 点击手势
+        let block = MarkdownImageBlock(
+            renderer: self,
+            source: source,
+            altText: altText,
+            width: max(1, width),
+            topSpacing: topSpacing,
+            bottomSpacing: bottomSpacing
+        )
         let tap = UITapGestureRecognizer(target: self, action: #selector(imageViewTapped(_:)))
-        imageView.addGestureRecognizer(tap)
-        imageView.accessibilityIdentifier = source
-        
-        // 高度约束 - 提高优先级到 required
-        // Reuse must not publish the small placeholder height over a settled image height.
-        // Image delivery (including a memory-cache hit) is asynchronous; reserve the known
-        // geometry before this view is inserted into the content stack.
-        let knownSize = cachedImageSize(for: source).flatMap { self.renderedImageSize($0, maxWidth: width) }
-        let heightConstraint = imageView.heightAnchor.constraint(equalToConstant: knownSize?.height ?? configuration.imagePlaceholderHeight)
-        heightConstraint.priority = .required  // 🔧 修复：从 .defaultHigh 改为 .required
-
-        // 宽度约束（用于图片加载后更新）
-        let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: knownSize?.width ?? width)
-        widthConstraint.priority = .required
-
-        // 🔧 图片居左对齐
-        NSLayoutConstraint.activate([
-            imageView.topAnchor.constraint(equalTo: container.topAnchor, constant: topSpacing),
-            imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            // ❌ 移除 trailingAnchor，让图片自然宽度，居左显示
-            widthConstraint,
-            heightConstraint,
-        ])
-
-        // 容器尺寸约束
-        let containerHeightConstraint = container.heightAnchor.constraint(
-            equalTo: imageView.heightAnchor,
-            constant: topSpacing + bottomSpacing
-        )
-        containerHeightConstraint.priority = .required
-
-        let containerWidthConstraint = container.widthAnchor.constraint(equalTo: imageView.widthAnchor)
-        containerWidthConstraint.priority = .required
-
-        NSLayoutConstraint.activate([
-            containerHeightConstraint,
-            containerWidthConstraint,
-        ])
-
-        mdLog("🖼️ [Image] Constraints set - width: ≤\(width), height: \(configuration.imagePlaceholderHeight)")
-        
-        // 用占位图加载
-        let placeholderImage = createPlaceholderImage(
-            size: knownSize ?? CGSize(width: width, height: configuration.imagePlaceholderHeight),
-            text: altText
-        )
-        
-        imageView.image = placeholderImage
-        imagePublisher(for: source)
-            .sink { [weak self, weak imageView, weak heightConstraint, weak widthConstraint] image in
-            guard let self,
-                  let imageView,
-                  let image,
-                  let heightConstraint,
-                  let widthConstraint,
-                  let targetSize = self.applyLoadedImageSize(
-                    image.size,
-                    maxWidth: width,
-                    widthConstraint: widthConstraint,
-                    heightConstraint: heightConstraint
-                  ) else { return }
-
-            imageView.image = image
-            imageView.backgroundColor = .clear
-            mdLog("🖼️ [Image] Loaded - actual size: \(targetSize.width) × \(targetSize.height)")
-            }
-            .store(in: &cancellables)
-
-        // 设置容器的内容优先级，防止被压缩
-        container.setContentHuggingPriority(.required, for: .vertical)
-        container.setContentCompressionResistancePriority(.required, for: .vertical)
-        container.setContentHuggingPriority(.required, for: .horizontal)
-        container.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        // 调试：延迟打印容器大小
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            mdLog("🖼️ [Image Debug] Container frame: \(container.frame), imageView frame: \(imageView.frame)")
-            mdLog("🖼️ [Image Debug] Container bounds: \(container.bounds), imageView bounds: \(imageView.bounds)")
-        }
-
-        return container
+        block.imageView.addGestureRecognizer(tap)
+        return block
     }
 
     /// 提交远程图片的真实尺寸，并把由此产生的结构高度变化合并到下一次布局帧。
@@ -729,31 +724,6 @@ extension MarkdownViewTextKit {
         }
     }
 
-    func loadImageForView(source: String, into imageView: UIImageView, heightConstraint: NSLayoutConstraint, maxWidth: CGFloat, maxHeight: CGFloat) {
-        imagePublisher(for: source)
-            .sink { [weak imageView, weak heightConstraint] image in
-                guard let imageView = imageView, let image = image else { return }
-                
-                let imageSize = image.size
-                guard imageSize.width > 0 && imageSize.height > 0 else { return }
-                
-                let aspectRatio = imageSize.width / imageSize.height
-                var targetWidth = min(imageSize.width, maxWidth)
-                var targetHeight = targetWidth / aspectRatio
-                
-                if targetHeight > maxHeight {
-                    targetHeight = maxHeight
-                    targetWidth = targetHeight * aspectRatio
-                }
-                
-                imageView.image = image
-                imageView.backgroundColor = .clear
-                heightConstraint?.constant = targetHeight
-                imageView.widthAnchor.constraint(equalToConstant: targetWidth).isActive = true
-            }
-            .store(in: &cancellables)
-    }
-    
     func createCodeBlockView(with attributedString: NSAttributedString, width: CGFloat, fixedHeight: CGFloat? = nil) -> UIView {
         let container = UIView()
         container.backgroundColor = configuration.codeBackgroundColor

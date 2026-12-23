@@ -131,6 +131,7 @@ public final class MarkdownViewTextKit: UIView {
             // 相同内容重复赋值（例如 UITableView 复用 Cell 再次 configure）不应触发重渲染，
             // 否则会形成“渲染 → 高度通知 → batchUpdate → cellForRowAt → 再次渲染”的反馈环。
             guard oldValue != markdown else { return }
+            lastPreparedContentID = nil
             invalidateIntrinsicHeightCache()
             // 🔍 性能监控：记录渲染开始时间
             if !isStreaming {
@@ -141,22 +142,18 @@ public final class MarkdownViewTextKit: UIView {
         }
     }
 
-    var lastPreparedContentSignature: String?
+    var lastPreparedContentID: UUID?
 
     /// 直接显示由 `MarkdownRenderer.prepare(_:)` 生成的预渲染内容，跳过 Markdown 字符串解析。
     @MainActor
     public func setPreparedContent(_ preparedContent: MarkdownPreparedContent) {
-        let signature = "\(preparedContent.preparedWidth)-\(preparedContent.elements.count)-\(preparedContent.estimatedTotalHeight)"
-        if signature == lastPreparedContentSignature {
-            print("[MarkdownTable] setPreparedContent SKIP \(signature)")
-            return
-        }
-        print("[MarkdownTable] setPreparedContent RENDER \(signature)")
+        guard lastPreparedContentID != preparedContent.id else { return }
         resetForReuse()
-        lastPreparedContentSignature = signature
+        lastPreparedContentID = preparedContent.id
 
         renderStartTime = CFAbsoluteTimeGetCurrent()
-        let containerWidth = preparedContent.preparedWidth
+        let containerWidth = bounds.width > 0 ? bounds.width : (preferredMeasurementWidth ?? preparedContent.preparedWidth)
+        let canReuseHeights = abs(containerWidth - preparedContent.preparedWidth) <= 0.5
 
         tableOfContents = preparedContent.tableOfContents
         tocSectionId = preparedContent.tocSectionId
@@ -168,7 +165,7 @@ public final class MarkdownViewTextKit: UIView {
             containerWidth: containerWidth,
             parseDuration: 0,
             perfStartTime: renderStartTime,
-            precalculatedTextHeights: preparedContent.fixedTextHeights
+            precalculatedTextHeights: canReuseHeights ? preparedContent.fixedTextHeights : nil
         )
     }
     

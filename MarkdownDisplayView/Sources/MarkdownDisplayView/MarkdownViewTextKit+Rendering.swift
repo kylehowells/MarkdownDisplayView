@@ -92,7 +92,9 @@ extension MarkdownViewTextKit {
         case (.quote(_, let oldLevel), .quote(_, let newLevel)):
             return oldLevel == newLevel  // 层级相同可复用
         case (.image, .image):
-            return true  // 图片类型相同，可以重新加载
+            // Recreate just the changed block through the normal image-loading path.
+            // Older requests can never write pixels or dimensions into its replacement.
+            return elementsAreEqual(old, new)
         case (.thematicBreak, .thematicBreak):
             return true
         case (.table, .table):
@@ -371,19 +373,8 @@ extension MarkdownViewTextKit {
             
             return true
 
-        case (.image(let oldSrc, _), .image(let newSrc, _)):
-            if oldSrc != newSrc {
-                if let imageView = view.subviews.first(where: { $0 is ImageView }) as? ImageView {
-                    imageView.accessibilityIdentifier = newSrc
-                    imagePublisher(for: newSrc)
-                        .sink { [weak imageView] image in
-                            guard let image else { return }
-                            imageView?.image = image
-                        }
-                        .store(in: &cancellables)
-                }
-            }
-            return true
+        case (.image, .image):
+            return elementsAreEqual(old, new)
             
         case (.latex(let oldLatex), .latex(let newLatex)):
              // ⚡️ 性能优化：如果 LaTeX 内容没有变化，直接复用，避免 TextKit2 重新创建 ViewProvider

@@ -435,18 +435,14 @@ extension MarkdownViewTextKit {
         if let fixedHeight = root.constraints.first(where: {
             $0.isActive
                 && $0.firstItem === root
+                && $0.secondItem == nil
                 && $0.firstAttribute == .height
                 && $0.relation == .equal
         }), fixedHeight.constant > 0 {
             return fixedHeight.constant
         }
 
-        let fittingWidth = max(
-            1,
-            contentStackView.bounds.width > 0
-                ? contentStackView.bounds.width
-                : bounds.width
-        )
+        let fittingWidth = heightMeasurementWidth
         let height = root.systemLayoutSizeFitting(
             CGSize(width: fittingWidth, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
@@ -529,7 +525,7 @@ extension MarkdownViewTextKit {
             //
             // 增量值本身已经过两层过滤（revealCharacter 的 didChangeHeight、累加器的 0.5pt），
             // 上报频率等于折行频率而不是帧率，因此这里直接跟随即可。
-            // 全量测高路径的 9pt 阈值保留：那条路径读的是 frame 求和，本身会抖。
+            // Keep the larger tolerance only for the approximate sum of frames.
             let shouldNotifyParent = abs(heightDiff) > 0.5
             if shouldNotifyParent {
                 lastReportedHeight = knownStreamingHeight
@@ -638,7 +634,10 @@ extension MarkdownViewTextKit {
         // needs one readiness notification to replace its fallback with rendered content.
         // Keep the old height across reset (no transient zero); hosts can deduplicate
         // identical geometry independently of this new render lifecycle notification.
-        let shouldNotifyParent = force || firstContentAfterReset || abs(newHeight - lastReportedHeight) > 9.0
+        // A replacement with cached dimensions may not get another size callback
+        // when its pixels arrive. Report even small changes to fitted content.
+        let tolerance: CGFloat = measurementSource == "fitting" ? 0.5 : 9
+        let shouldNotifyParent = force || firstContentAfterReset || abs(heightDiff) > tolerance
         if shouldNotifyParent {
             mdLog("📏 [Height] ✅ Notifying parent: \(String(format: "%.1f", lastReportedHeight)) -> \(String(format: "%.1f", newHeight))")
             lastReportedHeight = newHeight
@@ -665,7 +664,7 @@ extension MarkdownViewTextKit {
                 scrollView.layoutIfNeeded()
             }
         } else {
-            mdLog("📏 [Height] ⚠️ Skipped notification (diff < 9.0pt)")
+            mdLog("📏 [Height] Skipped notification (within \(tolerance)pt)")
         }
         streamPerformanceDiagnostics.recordHeightMeasurement(
             durationMS: (CFAbsoluteTimeGetCurrent() - start) * 1000,
