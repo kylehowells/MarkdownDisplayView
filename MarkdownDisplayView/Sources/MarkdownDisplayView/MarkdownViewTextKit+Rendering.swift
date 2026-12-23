@@ -290,27 +290,20 @@ extension MarkdownViewTextKit {
             return false
 
         case (.details(let oldSummary, let oldChildren), .details(let newSummary, let newChildren)):
-            // 🛑 如果用户正在交互，跳过本次 Details 的更新，防止状态重置/冲突
-            if isUserInteractingWithDetails {
-                return true
-            }
-
             // 1. 验证视图结构 (支持 Content Wrapper 结构)
             let containerStack = (view as? UIStackView)
                 ?? view.subviews.first(where: { $0 is UIStackView }) as? UIStackView
             guard let containerStack,
                   containerStack.arrangedSubviews.count >= 2,
-                  let summaryButton = containerStack.arrangedSubviews[0] as? UIButton,
-                  let contentWrapper = containerStack.arrangedSubviews[1] as? UIView,
-                  let contentContainer = contentWrapper.subviews.first as? UIStackView
+                  let summaryButton = containerStack.arrangedSubviews[0] as? DetailsSummaryButton,
+                  let contentContainer = containerStack.arrangedSubviews[1].subviews.first as? UIStackView
             else { return false }
             
             // 2. 更新 Summary
             // 保持当前的展开状态符号 (基于 wrapper 可见性)
-            let isExpanded = !contentWrapper.isHidden
-            let prefix = isExpanded ? "▼ " : "▶ "
+            let isExpanded = !containerStack.arrangedSubviews[1].isHidden
             if oldSummary != newSummary {
-                summaryButton.setTitle(prefix + newSummary, for: .normal)
+                summaryButton.setSummary(newSummary, expanded: isExpanded)
             }
             
             // 3. 更新 Children (Diff & Patch)

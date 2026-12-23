@@ -216,9 +216,6 @@ public final class MarkdownViewTextKit: UIView {
     var streamingStartTimestamp: CFAbsoluteTime = 0  // ⭐️ 流式开始时间戳
     var isStreaming = false  // ✅ 默认非流式模式
 
-    // ⭐️ 新增：用户交互锁定标记，防止流式更新打断点击事件处理
-    var isUserInteractingWithDetails: Bool = false
-
     // 添加属性
     var tocSectionView: UIView?
     var tocSectionId: String?

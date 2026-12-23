@@ -161,10 +161,9 @@ import Combine
         #expect(constraint.priority == UILayoutPriority(999))
     }
 
-    // 模拟 Cell 最终宽度与预排版快照有亚像素差异。宿主的 required 宽度应当胜出，
-    // 而不是让 UIKit 打断一条 required 快照约束后再做第二次布局。
-    // 差值需大于 1 个三倍屏像素，避免测试值本身被 UIKit 像素对齐回估算宽度。
-    let hostWidth: CGFloat = 277.25
+    // Keep the host pixel-aligned at both @2x and @3x so UIKit's frame
+    // rounding cannot make the fractional estimate appear closer than the host.
+    let hostWidth: CGFloat = 277
     for block in [list, quote, thematicBreak] {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: hostWidth, height: 300))
         block.translatesAutoresizingMaskIntoConstraints = false
@@ -800,7 +799,7 @@ import Combine
 
 @available(iOS 15.0, *)
 @MainActor
-@Test func detailsExpansionSynchronouslyCommitsItsStructuralHeight() async throws {
+@Test func detailsExpansionSynchronouslyCommitsItsStructuralHeight() throws {
     func firstSubview<T: UIView>(of type: T.Type, in root: UIView, where predicate: (T) -> Bool) -> T? {
         if let candidate = root as? T, predicate(candidate) { return candidate }
         for subview in root.subviews {
@@ -910,9 +909,7 @@ import Combine
     })
     detailsButton.sendActions(for: .touchUpInside)
 
-    // createDetailsView currently defers cacheHeight/onHeightChange by 0.05s. The structural
-    // tree is already expanded in this call stack, so intrinsicContentSize must not expose
-    // the previous collapsed cache for an intervening frame.
+    // Read immediately, before animations or another main-loop layout pass.
     let expandedStructuralHeight = structuralHeight(
         of: scrollView.markdownView,
         width: contentWidth
@@ -921,12 +918,10 @@ import Combine
     #expect(expandedStructuralHeight > initiallyCollapsedHeight + 200)
     #expect(
         abs(immediateExpandedIntrinsicHeight - expandedStructuralHeight) <= 2,
-        "expanded structure and intrinsic cache diverged before the deferred callback: collapsed=\(initiallyCollapsedHeight), structural=\(expandedStructuralHeight), intrinsic=\(immediateExpandedIntrinsicHeight)"
+        "expanded structure and intrinsic cache diverged: collapsed=\(initiallyCollapsedHeight), structural=\(expandedStructuralHeight), intrinsic=\(immediateExpandedIntrinsicHeight)"
     )
 
-    try await Task.sleep(nanoseconds: 300_000_000)
     detailsButton.sendActions(for: .touchUpInside)
-    try await Task.sleep(nanoseconds: 300_000_000)
 
     let collapsedStructuralHeight = structuralHeight(
         of: scrollView.markdownView,
@@ -935,11 +930,19 @@ import Combine
     let collapsedIntrinsicHeight = scrollView.markdownView.intrinsicContentSize.height
     #expect(abs(collapsedIntrinsicHeight - initiallyCollapsedHeight) <= 2)
     #expect(abs(collapsedIntrinsicHeight - collapsedStructuralHeight) <= 2)
+    #expect(abs(scrollView.contentSize.height - (collapsedIntrinsicHeight + 32)) <= 2)
     #expect(abs(listWrapper.bounds.height - initialWrapperHeight) <= 1)
     #expect(abs(listStack.arrangedSubviews[0].bounds.height - initialFirstItemHeight) <= 1)
     let collapsedGap = listStack.arrangedSubviews[1].frame.minY
         - listStack.arrangedSubviews[0].frame.maxY
     #expect(abs(collapsedGap - initialGap) <= 1)
+
+    // The next tap must expand the section even if the first reveal is still animating.
+    detailsButton.sendActions(for: .touchUpInside)
+    #expect(abs(scrollView.markdownView.intrinsicContentSize.height - expandedStructuralHeight) <= 2)
+    #expect(abs(scrollView.contentSize.height - (expandedStructuralHeight + 32)) <= 2)
+    detailsButton.sendActions(for: .touchUpInside)
+    #expect(abs(scrollView.markdownView.intrinsicContentSize.height - initiallyCollapsedHeight) <= 2)
 }
 
 @available(iOS 15.0, *)
@@ -995,9 +998,6 @@ import Combine
 
     summaryButton.sendActions(for: .touchUpInside)
     #expect(originalContentWrapper.isHidden == false)
-    // The production interaction lock intentionally suppresses concurrent stream patches.
-    // Clear it here so this test exercises the subsequent incremental reconciliation itself.
-    markdownView.isUserInteractingWithDetails = false
 
     markdownView.updateViews(
         newElements: [newElement],
@@ -1024,6 +1024,13 @@ import Combine
 
     let updatedTextView = try #require(firstSubview(of: MarkdownTextViewTK2.self, in: updatedContentWrapper))
     #expect(updatedTextView.displayedAttributedString.string.contains("Updated details body"))
+
+    updatedButton.sendActions(for: .touchUpInside)
+    #expect(updatedContentWrapper.isHidden)
+    #expect(updatedButton.configuration?.title == "▶ Updated summary")
+    updatedButton.sendActions(for: .touchUpInside)
+    #expect(!updatedContentWrapper.isHidden)
+    #expect(updatedButton.configuration?.title == "▼ Updated summary")
 }
 
 @available(iOS 15.0, *)
@@ -1189,7 +1196,6 @@ import Combine
         animated: false
     )
     detailsButton.sendActions(for: .touchUpInside)
-    try await Task.sleep(nanoseconds: 400_000_000)
     let expanded = geometry(
         in: scrollView,
         listWrapper: listWrapper,
@@ -1199,10 +1205,7 @@ import Combine
     #expect(expanded.scrollContentHeight > initiallyCollapsed.scrollContentHeight + 300)
 
     detailsButton.sendActions(for: .touchUpInside)
-    // Collapse 动画为 0.2 秒；额外等待一轮布局/高度回调完成。
-    try await Task.sleep(nanoseconds: 400_000_000)
     scrollView.backToTableOfContentsSection()
-    try await Task.sleep(nanoseconds: 400_000_000)
     let collapsedAgain = geometry(
         in: scrollView,
         listWrapper: listWrapper,

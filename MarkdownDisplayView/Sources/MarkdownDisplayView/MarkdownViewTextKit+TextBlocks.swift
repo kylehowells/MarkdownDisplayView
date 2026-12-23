@@ -10,6 +10,18 @@ import Foundation
 import Combine
 import NaturalLanguage
 
+/// Keep the current summary across stream patches. A tap must use the latest
+/// summary, even when it occurs during the previous reveal animation.
+@available(iOS 15.0, *)
+final class DetailsSummaryButton: UIButton {
+    private(set) var summary = ""
+
+    func setSummary(_ summary: String, expanded: Bool) {
+        self.summary = summary
+        configuration?.title = (expanded ? "▼ " : "▶ ") + summary
+    }
+}
+
 @available(iOS 15.0, *)
 extension MarkdownViewTextKit {
     // MARK: - Text View Creation (修复版)
@@ -258,11 +270,10 @@ extension MarkdownViewTextKit {
 
         outerContainer.addSubview(container)
 
-        let summaryButton = UIButton(type: .system)
+        let summaryButton = DetailsSummaryButton(type: .system)
 
         // 使用 UIButton.Configuration 设置样式
         var buttonConfig = UIButton.Configuration.plain()
-        buttonConfig.title = "▶ " + summary
         let buttonPadding = configuration.detailsContentPadding
         buttonConfig.contentInsets = NSDirectionalEdgeInsets(top: buttonPadding * 0.8, leading: buttonPadding, bottom: buttonPadding * 0.8, trailing: buttonPadding)
         buttonConfig.background.backgroundColor = configuration.codeBackgroundColor.withAlphaComponent(0.3)
@@ -271,6 +282,7 @@ extension MarkdownViewTextKit {
         buttonConfig.titleAlignment = .leading
 
         summaryButton.configuration = buttonConfig
+        summaryButton.setSummary(summary, expanded: false)
         summaryButton.layer.applyMarkdownBlockAppearance(configuration.detailsAppearance)
         summaryButton.layer.masksToBounds = true
         summaryButton.titleLabel?.font = configuration.detailsSummaryFont
@@ -307,9 +319,13 @@ extension MarkdownViewTextKit {
         contentContainer.isLayoutMarginsRelativeArrangement = true
         contentWrapper.addSubview(contentContainer)
 
+        // UIStackView makes a hidden arranged view zero-height. Its contents
+        // can still have required heights (images, code, nested disclosures).
+        let contentBottom = contentContainer.bottomAnchor.constraint(equalTo: contentWrapper.bottomAnchor)
+        contentBottom.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             contentContainer.topAnchor.constraint(equalTo: contentWrapper.topAnchor),
-            contentContainer.bottomAnchor.constraint(equalTo: contentWrapper.bottomAnchor),
+            contentBottom,
             contentContainer.leadingAnchor.constraint(equalTo: contentWrapper.leadingAnchor),
             contentContainer.trailingAnchor.constraint(equalTo: contentWrapper.trailingAnchor)
         ])
@@ -353,65 +369,23 @@ extension MarkdownViewTextKit {
                       let btn = summaryButton
                 else { return }
                 
-                // 🔒 锁定流式更新，防止状态覆盖
-                self.isUserInteractingWithDetails = true
-                // 1秒后自动解锁，防止永久死锁
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    self.isUserInteractingWithDetails = false
-                }
-                
+                // Both directions commit the structural height on this tap.
+                // No pending animation completion can hide a reopened block.
                 let willShow = wrapper.isHidden
-
-                // 更新按钮标题（使用 configuration）
-                var config = btn.configuration
-                config?.title = (willShow ? "▼ " : "▶ ") + summary
-                btn.configuration = config
-
-                // ⭐️ 使用动画平滑过渡，避免闪烁
+                btn.setSummary(btn.summary, expanded: willShow)
+                wrapper.isHidden = !willShow
                 if willShow {
-                    // [Expand Flow] - 先准备内容，再显示
-                    wrapper.isHidden = false
+                    let width = wrapper.bounds.width > 0 ? wrapper.bounds.width : self.heightMeasurementWidth
+                    self.recursivelyUpdateLayout(for: content, width: width)
+                }
+                self.notifyHeightChange(force: true)
+
+                if willShow, !UIAccessibility.isReduceMotionEnabled {
                     wrapper.alpha = 0
-
-                    // 恢复子视图优先级
-                    content.arrangedSubviews.forEach {
-                        $0.isHidden = false
-                        $0.setContentCompressionResistancePriority(.required, for: .vertical)
-                    }
-
-                    // 计算实际可用宽度
-                    let containerWidth = self.bounds.width > 0 ? self.bounds.width : UIScreen.main.bounds.width - 32
-                    let contentWidth = containerWidth - 24
-
-                    // 递归强制更新所有子视图的布局
-                    for subview in content.arrangedSubviews {
-                        self.recursivelyUpdateLayout(for: subview, width: contentWidth)
-                    }
-
-                    // Details 会改变整棵 Markdown 视图的结构高度。必须先清除旧缓存并
-                    // 同步提交新的 compressed fitting height，避免 ScrollView 在下一帧
-                    // 仍使用收起态高度，把新增空间错误分配给目录等其他 arrangedSubview。
-                    self.notifyHeightChange(force: true)
-
-                    // 高度已经同步，只对内容本身做淡入。
-                    UIView.animate(withDuration: 0.25) {
+                    UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                         wrapper.alpha = 1
                     }
-
-                } else {
-                    // [Collapse Flow] - 淡出完成后从 StackView 布局中移除整块内容。
-                    UIView.animate(withDuration: 0.2, animations: {
-                        wrapper.alpha = 0
-                    }) { _ in
-                        wrapper.isHidden = true
-
-                        // 不能从旧根高度下已经被 .fill 拉伸的 frame 反算总高度；统一走
-                        // force/full-fitting 路径，收缩根高度并同步外层 ScrollView。
-                        self.notifyHeightChange(force: true)
-                    }
-                    return
                 }
-
             }, for: .touchUpInside)
 
         // 添加外层容器约束，添加上下间距（8pt）
