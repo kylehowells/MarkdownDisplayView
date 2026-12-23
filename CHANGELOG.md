@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased - 2026-12-23
 
+- Live Markdown with the typewriter effect disabled measures the fitted text
+  height even when a reused cell stretches or compresses its stack.
+- Expanding and collapsing details updates the height on every tap and preserves
+  summary edits that arrive during streaming.
 - Existing Markdown images reflow at the host width when a pane resizes or a
   pending load finishes. Image replacements reserve their own dimensions,
   ignore late pixels from earlier blocks, and report small fitted height changes.

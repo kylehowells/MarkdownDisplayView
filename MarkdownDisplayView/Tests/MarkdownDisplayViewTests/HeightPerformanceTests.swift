@@ -16,6 +16,24 @@ private func makeHeightTestView(width: CGFloat = 320, childHeight: CGFloat = 80)
 
 @available(iOS 15.0, *)
 @MainActor
+@Test func streamingWithoutTypewriterMeasuresContentInsteadOfTheHostFrame() {
+    let view = MarkdownViewTextKit(frame: CGRect(x: 0, y: 0, width: 320, height: 900))
+    view.isStreaming = true
+    view.isRealStreamingMode = true
+    view.enableTypewriterEffect = false
+    let label = UILabel()
+    label.text = "Short paragraph"
+    view.contentStackView.addArrangedSubview(label)
+    view.notifyHeightChange()
+    let first = view.lastReportedHeight
+    #expect(first > 0 && first < 100)
+    view.bounds.size.height = 18
+    view.notifyHeightChange()
+    #expect(abs(view.lastReportedHeight - first) <= 0.5)
+}
+
+@available(iOS 15.0, *)
+@MainActor
 @Test func intrinsicHeightCachesRepeatedReadsAtTheSameWidth() {
     let view = makeHeightTestView()
 

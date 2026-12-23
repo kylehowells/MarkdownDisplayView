@@ -562,8 +562,11 @@ extension MarkdownViewTextKit {
 
         // 流式阶段刚完成 layoutIfNeeded，arrangedSubview frame 已是当前可见内容的结果。
         // 复用这些 frame，避免每次打字机高度变化都让 systemLayoutSizeFitting 再解一次整棵树。
+        // With typewriting disabled, the stack can stretch or compress a newly
+        // inserted paragraph to the host's old height. Fit the actual content.
+        let useFrames = isStreaming && enableTypewriterEffect && frameBasedHeight > 0 && !force
         let fittingHeight: CGFloat = {
-            if isStreaming, frameBasedHeight > 0, !force {
+            if useFrames {
                 return frameBasedHeight
             }
             return contentStackView.systemLayoutSizeFitting(
@@ -575,7 +578,7 @@ extension MarkdownViewTextKit {
 
         var newHeight = fittingHeight
         var usedFrameFallback = false
-        var measurementSource = isStreaming && frameBasedHeight > 0 && !force ? "frame" : "fitting"
+        var measurementSource = useFrames ? "frame" : "fitting"
 
         if !newHeight.isFinite || newHeight <= 0 {
             newHeight = frameBasedHeight
